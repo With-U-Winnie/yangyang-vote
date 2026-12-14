@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B3224">
+<title>양양이 생일 장기자랑 투표</title>
+<link rel="icon" href="assets/yangyang.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="style.css?v=4">
+</head>
+<body>
+<div class="lights"></div>
+<header class="v-hero">
+  <img class="kv" src="assets/stage.jpg" alt="양양이 장기자랑 무대">
+  <div class="v-title"><h1 id="title"></h1><p id="subtitle"></p></div>
+</header>
+<main id="app"></main>
+<div class="dock" id="dock" hidden><button class="btn" id="submit" disabled>투표하기</button></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="firebase-config.js?v=4"></script>
+<script src="common.js?v=4"></script>
+<script>
+const { Store, TEAM_IDS, MAX_PICKS, esc } = YY;
+const me = YY.deviceId();
+const $app = document.getElementById('app');
+const $dock = document.getElementById('dock');
+const $submit = document.getElementById('submit');
+
+let config = {}, photos = {}, state = {}, votes = {};
+let selected = [];          // 선택 순서 유지
+let editing = false;
+let round = null, unsubVotes = null, lastEff = null, lastView = '';
+
+Store.listen('config', v => { config = v || {}; renderHeader(); render(true); });
+Store.listen('photos', v => { photos = v || {}; render(true); });
+Store.listen('state', v => {
+  state = v || {};
+  if (state.round !== round) {
+    round = state.round || null;
+    unsubVotes && unsubVotes(); votes = {}; selected = []; editing = false;
+    if (round) unsubVotes = Store.listen('votes/' + round, v => { votes = v || {}; render(); });
+  }
+  render(true);
+});
+
+function renderHeader() {
+  const t = config.title || YY.DEFAULT_TITLE;
+  document.getElementById('title').textContent = t;
+  document.getElementById('subtitle').textContent = config.subtitle || YY.DEFAULT_SUB;
+  document.title = t;
+}
+
+function myVote() { return votes[me] && votes[me].picks ? Object.keys(votes[me].picks) : null; }
+
+function photoHtml(id, cls) {
+  return photos[id]
+    ? `<img src="${photos[id]}" alt="">`
+    : `<span class="${cls || 'no'}">${TEAM_IDS.indexOf(id) + 1}</span>`;
+}
+
+function render(force) {
+  const eff = YY.effectiveStatus(state);
+  const mine = myVote();
+  const view = eff === 'open' ? (mine && !editing ? 'done' : 'pick') : eff;
+  // 투표 집계 변화로 인한 리렌더는 결과 화면에서만 필요
+  if (!force && view === lastView && view !== 'closed') return;
+  lastView = view; lastEff = eff;
+
+  $dock.hidden = view !== 'pick';
+  if (view === 'ready') {
+    $app.innerHTML = `<div class="paper">
+      <div class="big">🎄</div><h2>곧 투표가 시작돼요!</h2>
+      <p>무대를 즐기면서 잠시만 기다려주세요</p>
+      <div class="dots"><i></i><i></i><i></i></div></div>`;
+  } else if (view === 'done') {
+    $app.innerHTML = timerHtml() + `<div class="paper">
+      <div class="big">💌</div><h2>투표 완료!</h2>
+      <p>마감 전까지는 다시 고를 수 있어요</p>
+      <div class="mypicks">${mine.map(id => `<span class="chip"><span class="thumb">${photoHtml(id, '')}</span>${esc(YY.teamName(config, id))}</span>`).join('')}</div>
+      <button class="btn ghost sm" id="edit">다시 고르기</button></div>`;
+    document.getElementById('edit').onclick = () => { editing = true; selected = mine.slice(); render(true); };
+  } else if (view === 'pick') {
+    $app.innerHTML = timerHtml() + `
+      <div class="guide"><b>마음에 드는 무대 ${MAX_PICKS}개를 골라주세요</b><span class="pick-count" id="pc"></span></div>
+      <div class="grid">${TEAM_IDS.map(id => `
+        <button class="team" data-id="${id}">
+          <div class="ph">${photoHtml(id)}</div>
+          <span class="badge"></span>
+          <h3>${esc(YY.teamName(config, id))}</h3>
+        </button>`).join('')}</div>`;
+    $app.querySelectorAll('.team').forEach(b => b.onclick = () => toggle(b));
+    paintPicks();
+  } else {
+    const { counts, voters } = YY.tally(votes);
+    const list = YY.ranking(config, counts);
+    const max = Math.max(1, ...list.map(t => t.count));
+    $app.innerHTML = `<div class="paper" style="margin-bottom:16px">
+      <div class="big">🎉</div><h2>투표 마감!</h2><p>총 ${voters}명이 참여했어요</p></div>
+      <div class="rank-list">${list.map(t => `
+        <div class="rank-row top${t.rank}">
+          <div class="r">${t.rank}</div>
+          <div class="thumb">${photoHtml(t.id, '')}</div>
+          <div><div class="nm">${esc(t.name)}</div><div class="bar"><i style="width:${t.count / max * 100}%"></i></div></div>
+          <div class="cnt">${t.count}<small>표</small></div>
+        </div>`).join('')}</div>`;
+  }
+  tick();
+}
+
+function timerHtml() {
+  return `<div class="timer" id="timer"><span class="dot"></span><span id="tt">--:--</span></div>
+          <div class="timebar"><i id="tb"></i></div>`;
+}
+
+function toggle(btn) {
+  const id = btn.dataset.id;
+  const k = selected.indexOf(id);
+  if (k >= 0) selected.splice(k, 1);
+  else if (selected.length >= MAX_PICKS) {
+    btn.classList.remove('shake'); void btn.offsetWidth; btn.classList.add('shake');
+    YY.toast(`${MAX_PICKS}개까지만 고를 수 있어요. 하나를 먼저 해제해주세요`);
+    return;
+  } else selected.push(id);
+  if (navigator.vibrate) navigator.vibrate(12);
+  paintPicks();
+}
+
+function paintPicks() {
+  $app.querySelectorAll('.team').forEach(b => {
+    const k = selected.indexOf(b.dataset.id);
+    b.classList.toggle('on', k >= 0);
+    b.classList.toggle('dim', k < 0 && selected.length >= MAX_PICKS);
+    b.querySelector('.badge').textContent = k >= 0 ? k + 1 : '';
+  });
+  const pc = document.getElementById('pc'); if (pc) pc.textContent = `${selected.length} / ${MAX_PICKS}`;
+  $submit.disabled = selected.length !== MAX_PICKS;
+  $submit.textContent = selected.length === MAX_PICKS ? '이 두 무대에 투표하기 💌' : `${MAX_PICKS - selected.length}개 더 골라주세요`;
+}
+
+$submit.onclick = async () => {
+  if (selected.length !== MAX_PICKS || YY.effectiveStatus(state) !== 'open') return;
+  $submit.disabled = true;
+  const picks = {}; selected.forEach(id => (picks[id] = true));
+  try {
+    await Store.set(`votes/${round}/${me}`, { picks, at: Store.now() });
+    editing = false; YY.toast('투표가 저장됐어요!'); YY.confetti(60);
+    render(true);
+  } catch (e) {
+    YY.toast('저장하지 못했어요. 투표가 마감되었을 수 있어요');
+    $submit.disabled = false;
+  }
+};
+
+function tick() {
+  const eff = YY.effectiveStatus(state);
+  if (eff !== lastEff) return render(true);
+  const tt = document.getElementById('tt');
+  if (!tt) return;
+  const rem = YY.remainingMs(state);
+  tt.textContent = YY.fmtTime(rem);
+  document.getElementById('timer').classList.toggle('hurry', rem <= 10000);
+  const tb = document.getElementById('tb');
+  if (tb && state.duration) tb.style.width = Math.min(100, rem / (state.duration * 1000) * 100) + '%';
+}
+setInterval(tick, 250);
+renderHeader();
+YY.snow(22);
+</script>
+</body>
+</html>
