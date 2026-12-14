@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "party": {
+      ".read": true,
+      "config": { ".write": true },
+      "photos": {
+        "$team": { ".write": true, ".validate": "newData.isString() && newData.val().length < 400000" }
+      },
+      "state": { ".write": true },
+      "votes": {
+        "$round": {
+          "$device": {
+            ".write": "root.child('party/state/status').val() === 'open' && $round === root.child('party/state/round').val() && now <= root.child('party/state/endAt').val() + 3000",
+            ".validate": "newData.hasChildren(['picks', 'at']) && newData.child('picks').hasChildren()"
+          }
+        }
+      }
+    }
+  }
+}
