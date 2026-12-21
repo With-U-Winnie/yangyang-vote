@@ -15,4 +15,4 @@ window.FIREBASE_CONFIG = {
 };
 
 // 관리자 화면(admin.html) 입장 비밀번호. 비워두면 비밀번호 없이 열려요.
-window.ADMIN_PIN = "0114";
+window.ADMIN_PIN = "0314";
